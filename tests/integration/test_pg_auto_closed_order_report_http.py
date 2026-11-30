@@ -154,13 +154,19 @@ def test_composite_branch_reports_do_not_bypass_source_document_denials(monkeypa
     day=stamp.astimezone(ZoneInfo(zone)).date().isoformat()
     query={"fromDay":day,"toDay":day}
     base=f"/api/v1/dev/auto/organizations/{org}/locations/{loc}/reports/closed-orders"
-    priced=(base,base+"/export",base+"/comparison",base+"/comparison/export",finance_path(org,loc))
+    priced=(base,base+"/export",base+"/comparison",base+"/comparison/export",
+            base+"/comparison?includeCustomerOverlap=true",
+            base+"/comparison/export?includeCustomerOverlap=true",finance_path(org,loc))
     labor=report_path(org,loc)
     unpriced=(labor,labor+"/export",labor+"/shift-comparison",labor+"/shift-comparison/export")
     token(http,d,d["intake"])
+    def fetch_report(path):
+        if "?" in path:
+            return http.get(path.split("?")[0],params={**query,"includeCustomerOverlap":"true"})
+        return http.get(path,params=query)
     originals={}
     for path in priced+unpriced:
-        response=http.get(path,params=query)
+        response=fetch_report(path)
         assert response.status_code==200,response.text
         originals[path]=response.content
     assert http.get(base,params=query).json()["summary"]["approvedTotalMinor"]==2500
@@ -174,14 +180,14 @@ def test_composite_branch_reports_do_not_bypass_source_document_denials(monkeypa
         token(http,d,d["intake"])
     def deny(paths):
         for path in paths:
-            response=http.get(path,params=query)
+            response=fetch_report(path)
             assert response.status_code==403,(path,response.text)
             assert set(response.json())=={"code","requestId"}
             assert "no-store" in response.headers["cache-control"]
             assert "content-disposition" not in response.headers
     def restore(paths):
         for path in paths:
-            response=http.get(path,params=query)
+            response=fetch_report(path)
             assert response.status_code==200,(path,response.text)
             assert response.content==originals[path],path
     for document in ("INTAKE_ACT","ESTIMATE","SUPPLIER_ORDER","HANDOVER","FINANCE"):
@@ -231,7 +237,8 @@ def test_closed_order_period_comparison_and_reauthorized_export(monkeypatch):
           JOIN auto_service_location l ON l.id=w.location_id
           WHERE e.work_order_id=%s AND e.action='CLOSED_TECHNICAL'""",(order,)).fetchone()
     day=stamp.astimezone(ZoneInfo(zone)).date()
-    query={"fromDay":day.isoformat(),"toDay":day.isoformat()}
+    legacy_query={"fromDay":day.isoformat(),"toDay":day.isoformat()}
+    query={**legacy_query,"includeCustomerOverlap":"true"}
     assert http.get(path,params=query).status_code==403
     token(http,d,d["client_a"])
     assert http.get(path,params=query).status_code==403
@@ -261,6 +268,17 @@ def test_closed_order_period_comparison_and_reauthorized_export(monkeypatch):
     assert rows[1][4]=="1" and rows[-2][4]=="1"
     assert rows[-1][-5:]==["0","1","0","1",""]
     assert all(not any(row[-5:]) for row in rows[1:-1])
+    legacy=http.get(path,params=legacy_query)
+    assert legacy.status_code==200
+    assert legacy.json()=={k:v for k,v in value.items() if k!="customerOverlap"}
+    old_csv=http.get(path+"/export",params=legacy_query)
+    assert old_csv.status_code==200
+    old_rows=list(csv.reader(StringIO(old_csv.text.lstrip("\ufeff")),delimiter=";"))
+    assert old_rows==[row[:-5] for row in rows[:-1]]
+    assert old_csv.headers["x-report-sha256"]==sha256(old_csv.content).hexdigest()
+    for endpoint in (path,path+"/export"):
+        for bad in ("false","TRUE","",["true","true"]):
+            assert http.get(endpoint,params={**legacy_query,"includeCustomerOverlap":bad}).status_code==422
     assert http.get(path,params={"fromDay":day.isoformat(),"toDay":(day+timedelta(days=31)).isoformat()}).status_code==422
     assert http.get(path.replace(str(loc),str(uuid4())),params=query).status_code==403
     monkeypatch.setattr(module,"MAX_ORDERS",0)
@@ -339,7 +357,7 @@ def test_period_overlap_two_reconciled_orders_same_customer(monkeypatch):
     http=TestClient(app,base_url="https://127.0.0.1")
     token(http,d,d["intake"])
     path=f"/api/v1/dev/auto/organizations/{org}/locations/{loc}/reports/closed-orders/comparison"
-    query={"fromDay":current_day.isoformat(),"toDay":current_day.isoformat()}
+    query={"fromDay":current_day.isoformat(),"toDay":current_day.isoformat(),"includeCustomerOverlap":"true"}
     result=http.get(path,params=query)
     assert result.status_code==200,result.text
     data=result.json()
@@ -353,7 +371,7 @@ def test_period_overlap_two_reconciled_orders_same_customer(monkeypatch):
     assert rows[-1][-5:]==["1","0","0","1","10000"]
     assert all(str(value) not in download.text for value in (first,second,d["ca"],d["vehicle"]))
     following=(current_day+timedelta(days=1)).isoformat()
-    next_period=http.get(path,params={"fromDay":following,"toDay":following})
+    next_period=http.get(path,params={"fromDay":following,"toDay":following,"includeCustomerOverlap":"true"})
     assert next_period.status_code==200,next_period.text
     assert next_period.json()["customerOverlap"]=={"bothPeriods":0,"currentOnly":0,
         "previousOnly":1,"distinctTotal":1,"previousShareBasisPoints":0}

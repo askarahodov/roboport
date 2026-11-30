@@ -524,6 +524,7 @@ test('closed-order comparison reconciles both periods and clears on malformed da
   const {customerOverlap:overlap,...legacy}=value;
   let denied=false,malformed=false,badDigest=false,badDelta=false,oldVersion=false,nullOverlap=false;
   await page.route(/\/reports\/closed-orders\/comparison(?:\/export)?\?/,route=>{
+    expect(new URL(route.request().url()).searchParams.get('includeCustomerOverlap')).toBe('true');
     if(new URL(route.request().url()).pathname.endsWith('/export'))
       return route.fulfill({status:denied?403:200,contentType:'text/csv',body:csv,
         headers:{'X-Report-SHA256':badDigest?'0'.repeat(64):createHash('sha256').update(csv).digest('hex')}});

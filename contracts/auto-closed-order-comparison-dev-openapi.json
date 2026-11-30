@@ -44,6 +44,18 @@
               "type": "string",
               "format": "date"
             }
+          },
+          {
+            "name": "includeCustomerOverlap",
+            "in": "query",
+            "required": false,
+            "description": "Явно запросить расширение 1.1. Без параметра сохраняются прежний JSON и CSV 1.0.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            }
           }
         ],
         "responses": {
@@ -119,6 +131,18 @@
             "schema": {
               "type": "string",
               "format": "date"
+            }
+          },
+          {
+            "name": "includeCustomerOverlap",
+            "in": "query",
+            "required": false,
+            "description": "Явно запросить расширение 1.1. Без параметра сохраняются прежний JSON и CSV 1.0.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
             }
           }
         ],
@@ -410,7 +434,7 @@
                 "maximum": 10000
               }
             },
-            "description": "Расширение 1.1: сервер текущей версии возвращает агрегаты всегда. В ответах 1.0 поле отсутствует; отсутствие не означает нулевое пересечение."
+            "description": "Расширение 1.1, только при includeCustomerOverlap=true. Без параметра ответ 1.0 без поля; отсутствие не означает нулевое пересечение."
           }
         }
       }

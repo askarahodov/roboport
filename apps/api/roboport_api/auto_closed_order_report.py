@@ -286,7 +286,7 @@ def _comparison_period(result):
                     for i in range((end-start).days+1)]}
 
 
-def compare(conn,token,org,loc,from_day,to_day):
+def compare(conn,token,org,loc,from_day,to_day,*,include_overlap=False):
     with conn.transaction():
         # Both periods use one MVCC snapshot. A changed locked proof or policy
         # epoch rejects the whole comparison rather than mixing two snapshots.
@@ -297,30 +297,33 @@ def compare(conn,token,org,loc,from_day,to_day):
         prior_end=first-timedelta(days=1)
         prior_start=first-timedelta(days=length)
         previous=report(conn,token,org,loc,prior_start.isoformat(),prior_end.isoformat(),cohort=True)
-        overlap=_period_overlap(conn,org,loc,current,previous)
         now,before=_comparison_period(current),_comparison_period(previous)
         delta={key:now[key]-before[key] for key in COMPARE_FIELDS}
-        return {"syntheticOnly":True,"realMoney":False,"releaseAllowed":False,
+        result={"syntheticOnly":True,"realMoney":False,"releaseAllowed":False,
                 "retentionAvailable":False,"actualVisitsAvailable":False,
                 "basis":"RECONCILED_CLOSED_ORDER_PERIOD_COMPARISON","currency":"RUB",
-                "timeZone":current["timeZone"],"current":now,"previous":before,"delta":delta,
-                "customerOverlap":overlap}
+                "timeZone":current["timeZone"],"current":now,"previous":before,"delta":delta}
+        if include_overlap:
+            result["customerOverlap"]=_period_overlap(conn,org,loc,current,previous)
+        return result
 
 
 def _comparison_csv(result):
     out=StringIO(newline="")
     writer=csv.writer(out,delimiter=";",lineterminator="\r\n")
-    writer.writerow(("Тип","Начало","Конец","День",*COMPARE_FIELDS,"multipleOrderBasisPoints",*OVERLAP_FIELDS))
+    overlap_fields=OVERLAP_FIELDS if "customerOverlap" in result else ()
+    writer.writerow(("Тип","Начало","Конец","День",*COMPARE_FIELDS,"multipleOrderBasisPoints",*overlap_fields))
     for key,label in (("current","CURRENT"),("previous","PREVIOUS")):
         row=result[key]
         writer.writerow((label,row["fromDay"],row["toDay"],"",
-                         *(row[k] for k in COMPARE_FIELDS),row["multipleOrderBasisPoints"],*("" for _ in OVERLAP_FIELDS)))
+                         *(row[k] for k in COMPARE_FIELDS),row["multipleOrderBasisPoints"],*("" for _ in overlap_fields)))
         for day in row["days"]:
             writer.writerow((label+"_DAY","","",day["day"],day["closedOrders"],
-                             *("" for _ in COMPARE_FIELDS[1:]),"",*("" for _ in OVERLAP_FIELDS)))
-    writer.writerow(("DELTA","","","",*(result["delta"][k] for k in COMPARE_FIELDS),"",*("" for _ in OVERLAP_FIELDS)))
-    writer.writerow(("CUSTOMER_OVERLAP","","","",*("" for _ in COMPARE_FIELDS),"",
-                     *(result["customerOverlap"][k] for k in OVERLAP_FIELDS)))
+                             *("" for _ in COMPARE_FIELDS[1:]),"",*("" for _ in overlap_fields)))
+    writer.writerow(("DELTA","","","",*(result["delta"][k] for k in COMPARE_FIELDS),"",*("" for _ in overlap_fields)))
+    if overlap_fields:
+        writer.writerow(("CUSTOMER_OVERLAP","","","",*("" for _ in COMPARE_FIELDS),"",
+                         *(result["customerOverlap"][k] for k in overlap_fields)))
     return "\ufeff"+out.getvalue()
 
 
@@ -329,12 +332,18 @@ def _compare_run(request,org_id,loc_id,from_day,to_day):
     if isinstance(dsn,JSONResponse):
         return dsn
     try:
-        if set(request.query_params)!={"fromDay","toDay"} or any(
-            len(request.query_params.getlist(k))!=1 for k in ("fromDay","toDay")):
+        keys=set(request.query_params)
+        required={"fromDay","toDay"}
+        if not required<=keys<=required|{"includeCustomerOverlap"} or any(
+            len(request.query_params.getlist(k))!=1 for k in keys):
+            raise ValueError()
+        include_overlap="includeCustomerOverlap" in keys
+        if include_overlap and request.query_params["includeCustomerOverlap"]!="true":
             raise ValueError()
         org,loc=UUID(org_id),UUID(loc_id)
         with psycopg.connect(dsn) as conn:
-            return compare(conn,request.cookies.get("rp_session",""),org,loc,from_day,to_day)
+            return compare(conn,request.cookies.get("rp_session",""),org,loc,from_day,to_day,
+                           include_overlap=include_overlap)
     except Denied:
         return _response(request,403,"FORBIDDEN")
     except (Conflict,psycopg.errors.SerializationFailure,psycopg.errors.DeadlockDetected):

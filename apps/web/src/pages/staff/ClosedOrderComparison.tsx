@@ -57,7 +57,7 @@ export function ClosedOrderComparison({org,loc,from,to,allowed}:{org:string;loc:
     if(!exportFile)setData(null);
     setStatus('loading');
     try{
-      const response=await fetch(base+(exportFile?'/export':'')+'?'+new URLSearchParams({fromDay:from,toDay:to}),
+      const response=await fetch(base+(exportFile?'/export':'')+'?'+new URLSearchParams({fromDay:from,toDay:to,includeCustomerOverlap:'true'}),
         {credentials:'include',cache:'no-store',signal:c.signal});
       if(c.signal.aborted)return;
       if([401,403,404].includes(response.status)){setData(null);setStatus('denied');return;}
