@@ -8,7 +8,7 @@
 .ui-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:.5rem;min-height:44px;padding:.7rem 1.15rem;font-size:.95rem;font-weight:710;text-decoration:none;border-radius:.75rem;cursor:pointer;transition:transform .15s ease,background .15s ease}
 .ui-button:hover:not(:disabled){transform:translateY(-1px)}
 .ui-button--primary{background:var(--rp-action);color:var(--rp-action-text);border:1px solid transparent}
-.ui-button--secondary{background:var(--rp-surface);color:var(--rp-foreground);border:1px solid color-mix(in srgb,var(--rp-foreground) 26%,transparent)}
+.ui-button--secondary{background:var(--rp-surface);color:var(--rp-foreground);border:1px solid var(--rp-control-border)}
 .ui-button--ghost{background:transparent;color:var(--rp-foreground);border:1px solid transparent}
 .ui-button:disabled{opacity:.5;cursor:not-allowed}
 .ui-alert{padding:1rem 1.2rem;border-radius:.7rem;border-inline-start:4px solid;line-height:1.5}
@@ -20,7 +20,7 @@
 .ui-empty h3{margin:.5rem 0}.ui-empty p{opacity:.7}
 .ui-skeleton{height:6rem;border-radius:.8rem;background:linear-gradient(95deg,var(--rp-surface) 15%,color-mix(in srgb,var(--rp-foreground) 10%,var(--rp-surface)) 50%,var(--rp-surface) 85%);background-size:200% 100%;animation:ui-shimmer 1.5s ease-in-out infinite}
 @keyframes ui-shimmer{to{background-position-x:-200%}}
-.ui-field{display:grid;gap:.45rem;margin:1rem 0}.ui-field label{font-weight:700}.ui-field input,.ui-field select,.ui-field textarea{width:100%;background:var(--rp-surface);color:var(--rp-foreground);border:1px solid color-mix(in srgb,var(--rp-foreground) 28%,transparent);border-radius:.7rem;min-height:44px;padding:.7rem}.ui-field small{opacity:.7}
+.ui-field{display:grid;gap:.45rem;margin:1rem 0}.ui-field label{font-weight:700}.ui-field input,.ui-field select,.ui-field textarea{width:100%;background:var(--rp-surface);color:var(--rp-foreground);border:1px solid var(--rp-control-border);border-radius:.7rem;min-height:44px;padding:.7rem}.ui-field small{opacity:.7}
 .ui-badge{display:inline-flex;align-items:center;padding:.25rem .65rem;border-radius:100px;font-size:.78rem;font-weight:730;background:var(--rp-surface);border:1px solid color-mix(in srgb,var(--rp-foreground) 18%,transparent)}
 .ui-badge--success{border-color:var(--rp-action);color:var(--rp-action)}.ui-badge--error{background:var(--rp-error-surface);color:var(--rp-error-text)}.ui-badge--warning{background:var(--rp-safety-surface);color:var(--rp-safety-text)}
 .ui-tabs{display:flex;gap:.35rem;flex-wrap:wrap;padding:.4rem;background:var(--rp-surface);border-radius:.9rem;border:1px solid color-mix(in srgb,var(--rp-foreground) 12%,transparent);margin:1.5rem 0}

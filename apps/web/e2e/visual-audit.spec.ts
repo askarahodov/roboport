@@ -293,3 +293,99 @@ test('accessibility evidence rejects unnamed controls and accepts real accessibl
     const manifest=JSON.parse(await readFile(testInfo.outputPath('visual','manifest.json'),'utf8'));
     expect(manifest.scenarios).toEqual(report);
   });
+
+
+// Actual computed opaque colors in the shared synthetic UI gallery.
+function solidLuminance(color:string):number{
+  const match=/^rgb\(\s*(\d+),\s*(\d+),\s*(\d+)\s*\)$/.exec(color);
+  if(!match)throw Error('Unsupported non-opaque computed color');
+  const channels=match.slice(1).map(Number);
+  if(channels.some(n=>n<0||n>255))throw Error('Invalid computed RGB');
+  const [r,g,b]=channels.map(n=>{
+    const v=n/255;
+    return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4;
+  });
+  return 0.2126*r+0.7152*g+0.0722*b;
+}
+function solidContrast(a:string,b:string):number{
+  const [lo,hi]=[solidLuminance(a),solidLuminance(b)].sort((x,y)=>x-y);
+  return (hi+0.05)/(lo+0.05);
+}
+const contrastModes=[
+  {theme:'light',scheme:'light',dark:false},
+  {theme:'dark',scheme:'dark',dark:true},
+  {theme:'auto',scheme:'light',dark:false},
+  {theme:'auto',scheme:'dark',dark:true},
+] as const;
+for(const mode of contrastModes){
+  test('rendered shared control contrast '+mode.theme+'/'+mode.scheme,async({page},testInfo)=>{
+    test.setTimeout(120_000);
+    await page.emulateMedia({colorScheme:mode.scheme,reducedMotion:'reduce'});
+    await page.goto('/dev/ui-gallery');
+    await page.getByRole('combobox',{name:'Тема оформления'}).selectOption(mode.theme);
+    await expect(page.locator('main.app')).toHaveClass(mode.dark?/\bdark\b/:/^app$/);
+    const controls=[
+      {name:'secondary',locator:page.getByRole('button',{name:'Вторичное действие'})},
+      {name:'input',locator:page.getByLabel('Тестовый комментарий')},
+      {name:'select',locator:page.getByLabel('Тестовый статус')},
+    ];
+    const records:{viewport:number;control:string;text:number;boundaryInner:number;boundaryOuter:number;focus:number}[]=[];
+    for(const size of sizes){
+      await page.setViewportSize({width:size.width,height:size.height});
+      for(const {name,locator} of controls){
+        await expect(locator).toBeVisible();
+        const styles=await locator.evaluate(el=>{
+          const card=el.closest('.ui-card');
+          if(!card)throw Error('Missing solid card surface');
+          const css=getComputedStyle(el);
+          return {foreground:css.color,background:css.backgroundColor,
+            border:css.borderTopColor,borderWidth:parseFloat(css.borderTopWidth),
+            borderStyle:css.borderTopStyle,outer:getComputedStyle(card).backgroundColor};
+        });
+        expect(styles.borderWidth,name).toBeGreaterThanOrEqual(1);
+        expect(styles.borderStyle,name).toBe('solid');
+        const text=solidContrast(styles.foreground,styles.background);
+        const boundaryInner=solidContrast(styles.border,styles.background);
+        const boundaryOuter=solidContrast(styles.border,styles.outer);
+        expect(text,name+' text').toBeGreaterThanOrEqual(4.5);
+        expect(boundaryInner,name+' boundary inside').toBeGreaterThanOrEqual(3);
+        expect(boundaryOuter,name+' boundary outside').toBeGreaterThanOrEqual(3);
+        await page.keyboard.press('Tab');
+        await locator.focus();
+        await expect(locator).toBeFocused();
+        const outline=await locator.evaluate(el=>{
+          const css=getComputedStyle(el);
+          return {color:css.outlineColor,style:css.outlineStyle,width:parseFloat(css.outlineWidth),
+            offset:parseFloat(css.outlineOffset)};
+        });
+        expect(outline.style,name).toBe('solid');
+        expect(outline.width,name).toBeGreaterThanOrEqual(2);
+        expect(outline.offset,name).toBeGreaterThanOrEqual(0);
+        const focus=solidContrast(outline.color,styles.outer);
+        expect(focus,name+' focus').toBeGreaterThanOrEqual(3);
+        records.push({viewport:size.width,control:name,text,boundaryInner,boundaryOuter,focus});
+      }
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width+1);
+      await page.screenshot({path:testInfo.outputPath('contrast-'+size.name+'.png'),fullPage:true,animations:'disabled'});
+    }
+    await writeFile(testInfo.outputPath('control-contrast.json'),JSON.stringify({
+      syntheticOnly:true,approvedBaseline:false,theme:mode.theme,scheme:mode.scheme,records,
+    },null,2));
+    expect(records).toHaveLength(9);
+    // Negative control: an opaque border equal to its actual card surface.
+    const input=controls[1].locator;
+    const broken=await input.evaluate(el=>{
+      const card=el.closest('.ui-card');
+      if(!card)throw Error('Missing card');
+      const node=el as HTMLElement;
+      const previous=node.style.borderColor;
+      const background=getComputedStyle(card).backgroundColor;
+      try{
+        node.style.borderColor=background;
+        return {border:getComputedStyle(node).borderTopColor,background};
+      }finally{node.style.borderColor=previous;}
+    });
+    expect(solidContrast(broken.border,broken.background)).toBeLessThan(3);
+    expect(()=>solidContrast('rgba(0, 0, 0, 0.5)','rgb(255, 255, 255)')).toThrow();
+  });
+}

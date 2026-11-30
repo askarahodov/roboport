@@ -82,7 +82,11 @@ def check():
         ):
             value = contrast(theme[fg], theme[bg])
             assert value >= 4.5, f"{name} {fg}/{bg}: {value:.2f} < WCAG AA 4.5"
-        assert contrast(theme["focus"], theme["background"]) >= 3.0
+        # Decorative separators and interactive control boundaries are distinct.
+        for indicator in ("controlBorder", "focus"):
+            for surface in ("background", "surface"):
+                value = contrast(theme[indicator], theme[surface])
+                assert value >= 3.0, f"{name} {indicator}/{surface}: {value:.2f} < WCAG AA 3.0"
     for item in (
         "apps/web/index.html", "docs/index.html",
         "apps/web/src/main.tsx", "apps/web/src/pages/staff/StaffPortal.tsx",
