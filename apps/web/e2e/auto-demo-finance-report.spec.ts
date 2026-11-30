@@ -523,12 +523,24 @@ test('closed-order comparison reconciles both periods and clears on malformed da
     customerOverlap:{bothPeriods:1,currentOnly:1,previousOnly:1,distinctTotal:3,previousShareBasisPoints:5000}};
   const {customerOverlap:overlap,...legacy}=value;
   let denied=false,malformed=false,badDigest=false,badDelta=false,oldVersion=false,nullOverlap=false;
+  let oldServer=false,invalidDates=false,conflict=false,legacyDenied=false;
+  const requests:{exportFile:boolean;optIn:string|null}[]=[];
   await page.route(/\/reports\/closed-orders\/comparison(?:\/export)?\?/,route=>{
-    expect(new URL(route.request().url()).searchParams.get('includeCustomerOverlap')).toBe('true');
-    if(new URL(route.request().url()).pathname.endsWith('/export'))
-      return route.fulfill({status:denied?403:200,contentType:'text/csv',body:csv,
+    const url=new URL(route.request().url());
+    const exportFile=url.pathname.endsWith('/export'),optIn=url.searchParams.get('includeCustomerOverlap');
+    requests.push({exportFile,optIn});
+    expect(url.searchParams.get('fromDay')).toBe(day);
+    expect(url.searchParams.get('toDay')).toBe(day);
+    if(denied||(!optIn&&legacyDenied))return route.fulfill({status:403,json:{}});
+    if(conflict)return route.fulfill({status:409,json:{}});
+    if(invalidDates||(oldServer&&optIn!==null))return route.fulfill({status:422,json:{}});
+    if(exportFile){
+      expect(optIn).toBe(oldVersion||oldServer?null:'true');
+      return route.fulfill({status:200,contentType:'text/csv',body:csv,
         headers:{'X-Report-SHA256':badDigest?'0'.repeat(64):createHash('sha256').update(csv).digest('hex')}});
-    return route.fulfill({status:denied?403:200,json:malformed?{...value,customerOverlap:{...overlap,bothPeriods:2}}:badDelta?{...value,delta:{...delta,orderCount:4}}:nullOverlap?{...value,customerOverlap:null}:oldVersion?legacy:value});
+    }
+    expect(optIn).toBe(oldServer?null:'true');
+    return route.fulfill({status:200,json:malformed?{...value,customerOverlap:{...overlap,bothPeriods:2}}:badDelta?{...value,delta:{...delta,orderCount:4}}:nullOverlap?{...value,customerOverlap:null}:oldVersion||oldServer?legacy:value});
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto('/staff/auto-demo-finance-report');await fill(page);
@@ -562,7 +574,27 @@ test('closed-order comparison reconciles both periods and clears on malformed da
   nullOverlap=false;oldVersion=true;await build.click();await expect(panel.getByRole('table')).toHaveCount(2);
   await expect(panel).toContainText('Пересечение клиентских групп недоступно в ответе этой версии сервера.');
   await expect(panel.getByRole('table',{name:'Пересечение клиентских групп'})).toHaveCount(0);
-  oldVersion=false;await build.click();await expect(panel.getByRole('table')).toHaveCount(3);
-  denied=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Доступ');
+  oldVersion=false;oldServer=true;requests.length=0;
+  await build.click();await expect(panel.getByRole('table')).toHaveCount(2);
+  await expect(panel).toContainText('Пересечение клиентских групп недоступно в ответе этой версии сервера.');
+  expect(requests).toEqual([{exportFile:false,optIn:'true'},{exportFile:false,optIn:null}]);
+  const legacyDownload=page.waitForEvent('download');
+  await panel.getByRole('button',{name:'Скачать сравнение CSV'}).click();
+  expect((await legacyDownload).suggestedFilename()).toBe('auto-closed-order-comparison.csv');
+  await expect(panel.getByRole('table')).toHaveCount(2);
+  expect(requests.at(-1)).toEqual({exportFile:true,optIn:null});
+  requests.length=0;legacyDenied=true;
+  await build.click();await expect(panel.getByRole('alert')).toContainText('Доступ');
   await expect(panel.getByRole('table')).toHaveCount(0);
+  expect(requests).toEqual([{exportFile:false,optIn:'true'},{exportFile:false,optIn:null}]);
+  oldServer=false;legacyDenied=false;invalidDates=true;requests.length=0;
+  await build.click();await expect(panel.getByRole('alert')).toContainText('Не удалось');
+  expect(requests).toEqual([{exportFile:false,optIn:'true'},{exportFile:false,optIn:null}]);
+  invalidDates=false;await build.click();await expect(panel.getByRole('table')).toHaveCount(3);
+  requests.length=0;conflict=true;await build.click();
+  await expect(panel.getByRole('alert')).toContainText('Сравнение не подтверждено');
+  expect(requests).toEqual([{exportFile:false,optIn:'true'}]);
+  conflict=false;requests.length=0;denied=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Доступ');
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  expect(requests).toEqual([{exportFile:false,optIn:'true'}]);
 });

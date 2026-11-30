@@ -57,8 +57,17 @@ export function ClosedOrderComparison({org,loc,from,to,allowed}:{org:string;loc:
     if(!exportFile)setData(null);
     setStatus('loading');
     try{
-      const response=await fetch(base+(exportFile?'/export':'')+'?'+new URLSearchParams({fromDay:from,toDay:to,includeCustomerOverlap:'true'}),
-        {credentials:'include',cache:'no-store',signal:c.signal});
+      const request=(includeOverlap:boolean)=>{
+        const query=new URLSearchParams({fromDay:from,toDay:to});
+        if(includeOverlap)query.set('includeCustomerOverlap','true');
+        return fetch(base+(exportFile?'/export':'')+'?'+query,
+          {credentials:'include',cache:'no-store',signal:c.signal});
+      };
+      // Сервер 1.0 отклоняет неизвестный параметр. Повторяем только чтение при 422,
+      // с теми же датами и scope; 401/403/404/409 не обходятся повторным запросом.
+      // Экспорт использует формат уже показанного отчёта, без скрытого downgrade.
+      let response=await request(!exportFile||data?.customerOverlap!==undefined);
+      if(!exportFile&&response.status===422&&!c.signal.aborted)response=await request(false);
       if(c.signal.aborted)return;
       if([401,403,404].includes(response.status)){setData(null);setStatus('denied');return;}
       if(response.status===409){setData(null);setStatus('conflict');return;}
