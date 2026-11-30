@@ -7,7 +7,7 @@ type Period=Record<Field,number>&{fromDay:string;toDay:string;multipleOrderBasis
   days:{day:string;closedOrders:number}[]};
 type Overlap={bothPeriods:number;currentOnly:number;previousOnly:number;distinctTotal:number;
   previousShareBasisPoints:number|null};
-type Report={customerOverlap:Overlap;syntheticOnly:true;realMoney:false;releaseAllowed:false;retentionAvailable:false;
+type Report={customerOverlap?:Overlap;syntheticOnly:true;realMoney:false;releaseAllowed:false;retentionAvailable:false;
   actualVisitsAvailable:false;basis:string;currency:'RUB';timeZone:string;current:Period;
   previous:Period;delta:Record<Field,number>};
 const names:Record<Field,string>={orderCount:'Закрытые наряды',uniqueCustomers:'Уникальные клиенты',
@@ -39,11 +39,11 @@ function parse(value:unknown,from:string,to:string):Report{
   period(r.current,start,end);period(r.previous,start-length*dayMs,start-dayMs);
   if(!fields.every(k=>Number.isSafeInteger(r.delta[k])&&r.delta[k]===r.current[k]-r.previous[k]))throw Error('delta');
   const o=r.customerOverlap;
-  if(!o||!([o.bothPeriods,o.currentOnly,o.previousOnly,o.distinctTotal].every(nonnegative))||
+  if(o!==undefined&&(!o||!([o.bothPeriods,o.currentOnly,o.previousOnly,o.distinctTotal].every(nonnegative))||
     o.bothPeriods+o.currentOnly!==r.current.uniqueCustomers||
     o.bothPeriods+o.previousOnly!==r.previous.uniqueCustomers||
     o.distinctTotal!==o.bothPeriods+o.currentOnly+o.previousOnly||
-    o.previousShareBasisPoints!==(r.previous.uniqueCustomers?Math.floor(o.bothPeriods*10000/r.previous.uniqueCustomers):null))throw Error('overlap');
+    o.previousShareBasisPoints!==(r.previous.uniqueCustomers?Math.floor(o.bothPeriods*10000/r.previous.uniqueCustomers):null)))throw Error('overlap');
   return r;
 }
 export function ClosedOrderComparison({org,loc,from,to,allowed}:{org:string;loc:string;from:string;to:string;allowed:boolean}){
@@ -98,6 +98,7 @@ export function ClosedOrderComparison({org,loc,from,to,allowed}:{org:string;loc:
         <tbody>{fields.map(k=><tr key={k}><th scope="row">{names[k]}</th><td>{format(k,data.current[k])}</td>
           <td>{format(k,data.previous[k])}</td><td>{format(k,data.delta[k])}</td></tr>)}</tbody></table></div>
       <p>Доля клиентов с несколькими нарядами: {data.current.multipleOrderBasisPoints===null?'—':(data.current.multipleOrderBasisPoints/100).toLocaleString('ru-RU')+'%'}.</p>
+      {data.customerOverlap?<>
       <div style={{overflowX:'auto'}}><table><caption>Пересечение клиентских групп</caption>
         <thead><tr><th scope="col">Группа</th><th scope="col">Клиенты</th></tr></thead>
         <tbody><tr><th scope="row">В обоих периодах</th><td>{data.customerOverlap.bothPeriods}</td></tr>
@@ -106,6 +107,7 @@ export function ClosedOrderComparison({org,loc,from,to,allowed}:{org:string;loc:
           <tr><th scope="row">Всего уникальных за два периода</th><td>{data.customerOverlap.distinctTotal}</td></tr></tbody>
       </table></div>
       <p>Доля предыдущей группы, присутствующей в текущей: {data.customerOverlap.previousShareBasisPoints===null?'—':(data.customerOverlap.previousShareBasisPoints/100).toLocaleString('ru-RU')+'%'}.</p>
+      </>:<p>Пересечение клиентских групп недоступно в ответе этой версии сервера.</p>}
       <div style={{overflowX:'auto'}}><table><caption>Закрытые наряды по дням</caption>
         <thead><tr><th scope="col">Текущий день</th><th scope="col">Наряды</th><th scope="col">Предыдущий день</th><th scope="col">Наряды</th></tr></thead>
         <tbody>{data.current.days.map((d,i)=><tr key={d.day}><td>{d.day}</td><td>{d.closedOrders}</td>

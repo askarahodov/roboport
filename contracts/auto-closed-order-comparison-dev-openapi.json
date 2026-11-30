@@ -280,8 +280,7 @@
           "timeZone",
           "current",
           "previous",
-          "delta",
-          "customerOverlap"
+          "delta"
         ],
         "properties": {
           "syntheticOnly": {
@@ -410,7 +409,8 @@
                 "minimum": 0,
                 "maximum": 10000
               }
-            }
+            },
+            "description": "Расширение 1.1: сервер текущей версии возвращает агрегаты всегда. В ответах 1.0 поле отсутствует; отсутствие не означает нулевое пересечение."
           }
         }
       }
