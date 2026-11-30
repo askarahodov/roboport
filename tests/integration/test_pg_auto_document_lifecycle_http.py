@@ -28,15 +28,16 @@ from test_pg_auto_stock_service import grant
 from test_pg_baseline import DSN
 
 
-def ready(monkeypatch,*,with_photo=False,with_refund=False,material_setup=None,before_cash=None):
+def ready(monkeypatch,*,with_photo=False,with_refund=False,material_setup=None,before_cash=None,prepared=None):
     monkeypatch.setenv("ROBOport_SYNTHETIC_AUTO_API","1")
     monkeypatch.setenv("ROBOport_SYNTHETIC_AUTH_API","1")
     monkeypatch.setenv("ROBOport_DATABASE_URL",DSN)
-    d,org,loc,order,service,_,_=estimate_scenario()
+    d,org,loc,order,service,_,_=estimate_scenario() if prepared is None else prepared
     with psycopg.connect(DSN) as db:
-        grant(db,d["manager"],org,loc,"MECHANIC")
-        grant(db,d["other"],org,loc,"MECHANIC")
-        grant(db,d["intake"],org,loc,"WAREHOUSE")
+        if prepared is None:
+            grant(db,d["manager"],org,loc,"MECHANIC")
+            grant(db,d["other"],org,loc,"MECHANIC")
+            grant(db,d["intake"],org,loc,"WAREHOUSE")
         submit_work_order_inspection(
             db,d["tokens"][d["intake"]],org,loc,order,
             odometer_km=6000,fuel_percent=50,tyres_ok=True,lights_ok=True,

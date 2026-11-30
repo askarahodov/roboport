@@ -509,23 +509,24 @@ test('closed-order comparison reconciles both periods and clears on malformed da
   const {createHash}=await import('node:crypto');
   const csv='\ufeffCURRENT;3\r\n';
   const day='2030-10-27',prior='2030-10-26';
-  const previous={fromDay:prior,toDay:prior,orderCount:0,uniqueCustomers:0,singleOrderCustomers:0,
-    multipleOrderCustomers:0,additionalClosedOrders:0,approvedTotalMinor:0,simulatedPaidMinor:0,
-    simulatedRefundedMinor:0,multipleOrderBasisPoints:null,days:[{day:prior,closedOrders:0}]};
+  const previous={fromDay:prior,toDay:prior,orderCount:2,uniqueCustomers:2,singleOrderCustomers:2,
+    multipleOrderCustomers:0,additionalClosedOrders:0,approvedTotalMinor:1000,simulatedPaidMinor:1000,
+    simulatedRefundedMinor:0,multipleOrderBasisPoints:0,days:[{day:prior,closedOrders:2}]};
   const current={...previous,fromDay:day,toDay:day,orderCount:3,uniqueCustomers:2,singleOrderCustomers:1,
     multipleOrderCustomers:1,additionalClosedOrders:1,approvedTotalMinor:2500,simulatedPaidMinor:3000,
     simulatedRefundedMinor:500,multipleOrderBasisPoints:5000,days:[{day,closedOrders:3}]};
-  const delta={orderCount:3,uniqueCustomers:2,singleOrderCustomers:1,multipleOrderCustomers:1,
-    additionalClosedOrders:1,approvedTotalMinor:2500,simulatedPaidMinor:3000,simulatedRefundedMinor:500};
+  const delta={orderCount:1,uniqueCustomers:0,singleOrderCustomers:-1,multipleOrderCustomers:1,
+    additionalClosedOrders:1,approvedTotalMinor:1500,simulatedPaidMinor:2000,simulatedRefundedMinor:500};
   const value={syntheticOnly:true,realMoney:false,releaseAllowed:false,retentionAvailable:false,
     actualVisitsAvailable:false,basis:'RECONCILED_CLOSED_ORDER_PERIOD_COMPARISON',currency:'RUB',
-    timeZone:'Europe/Berlin',current,previous,delta};
+    timeZone:'Europe/Berlin',current,previous,delta,
+    customerOverlap:{bothPeriods:1,currentOnly:1,previousOnly:1,distinctTotal:3,previousShareBasisPoints:5000}};
   let denied=false,malformed=false,badDigest=false;
   await page.route(/\/reports\/closed-orders\/comparison(?:\/export)?\?/,route=>{
     if(new URL(route.request().url()).pathname.endsWith('/export'))
       return route.fulfill({status:denied?403:200,contentType:'text/csv',body:csv,
         headers:{'X-Report-SHA256':badDigest?'0'.repeat(64):createHash('sha256').update(csv).digest('hex')}});
-    return route.fulfill({status:denied?403:200,json:malformed?{...value,delta:{...delta,orderCount:4}}:value});
+    return route.fulfill({status:denied?403:200,json:malformed?{...value,customerOverlap:{...value.customerOverlap,bothPeriods:2}}:value});
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto('/staff/auto-demo-finance-report');await fill(page);
@@ -533,6 +534,9 @@ test('closed-order comparison reconciles both periods and clears on malformed da
   const build=panel.getByRole('button',{name:'Сравнить периоды'});
   await build.click();await expect(panel.getByRole('table',{name:'Сравнение показателей'})).toBeVisible();
   await expect(panel).toContainText('50%');
+  await expect(panel.getByRole('table',{name:'Пересечение клиентских групп'})).toBeVisible();
+  await expect(panel.getByRole('row',{name:'В обоих периодах 1'})).toBeVisible();
+  await expect(panel.getByRole('row',{name:'Всего уникальных за два периода 3'})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('comparison-mobile-light.png'),fullPage:true,animations:'disabled'});
   await page.setViewportSize({width:1280,height:800});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
@@ -549,7 +553,7 @@ test('closed-order comparison reconciles both periods and clears on malformed da
   badDigest=false;
   malformed=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Не удалось');
   await expect(panel.getByRole('table')).toHaveCount(0);
-  malformed=false;await build.click();await expect(panel.getByRole('table')).toHaveCount(2);
+  malformed=false;await build.click();await expect(panel.getByRole('table')).toHaveCount(3);
   denied=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Доступ');
   await expect(panel.getByRole('table')).toHaveCount(0);
 });

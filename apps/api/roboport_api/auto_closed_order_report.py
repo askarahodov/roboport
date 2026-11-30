@@ -236,6 +236,43 @@ COMPARE_FIELDS=("orderCount","uniqueCustomers","singleOrderCustomers",
                 "simulatedPaidMinor","simulatedRefundedMinor")
 
 
+OVERLAP_FIELDS=("bothPeriods","currentOnly","previousOnly","distinctTotal","previousShareBasisPoints")
+
+
+def _period_overlap(conn,org,loc,current,previous):
+    # Только уже проверенные наряды из двух отчётов в том же snapshot.
+    # Группировка внутри PostgreSQL, результат запроса содержит лишь числа.
+    now_ids=[UUID(row["workOrderId"]) for row in current["items"]]
+    prior_ids=[UUID(row["workOrderId"]) for row in previous["items"]]
+    if set(now_ids)&set(prior_ids):
+        raise Conflict()
+    now_count,prior_count,both=conn.execute("""
+        SELECT count(*) FILTER (WHERE in_current),
+               count(*) FILTER (WHERE in_previous),
+               count(*) FILTER (WHERE in_current AND in_previous)
+        FROM (
+          SELECT bool_or(w.id=ANY(%s::uuid[])) AS in_current,
+                 bool_or(w.id=ANY(%s::uuid[])) AS in_previous
+          FROM auto_work_order w
+          JOIN auto_appointment a ON a.id=w.appointment_id
+            AND a.organization_id=w.organization_id AND a.location_id=w.location_id
+          JOIN auto_vehicle_customer_link proof ON proof.id=a.customer_link_id
+            AND proof.vehicle_id=a.vehicle_id AND proof.verified_at IS NOT NULL
+            AND proof.verified_by IS NOT NULL AND proof.revoked_at IS NULL
+          JOIN auto_vehicle_location_binding binding ON binding.vehicle_id=a.vehicle_id
+            AND binding.location_id=w.location_id
+          WHERE w.organization_id=%s AND w.location_id=%s AND w.id=ANY(%s::uuid[])
+          GROUP BY proof.customer_id
+        ) groups
+    """,(now_ids,prior_ids,org,loc,now_ids+prior_ids)).fetchone()
+    if (now_count!=current["cohort"]["uniqueCustomers"]
+        or prior_count!=previous["cohort"]["uniqueCustomers"]):
+        raise Conflict()
+    return {"bothPeriods":both,"currentOnly":now_count-both,
+            "previousOnly":prior_count-both,"distinctTotal":now_count+prior_count-both,
+            "previousShareBasisPoints":both*10000//prior_count if prior_count else None}
+
+
 def _comparison_period(result):
     daily=Counter(row["closedDay"] for row in result["items"])
     start=date.fromisoformat(result["fromDay"])
@@ -260,26 +297,30 @@ def compare(conn,token,org,loc,from_day,to_day):
         prior_end=first-timedelta(days=1)
         prior_start=first-timedelta(days=length)
         previous=report(conn,token,org,loc,prior_start.isoformat(),prior_end.isoformat(),cohort=True)
+        overlap=_period_overlap(conn,org,loc,current,previous)
         now,before=_comparison_period(current),_comparison_period(previous)
         delta={key:now[key]-before[key] for key in COMPARE_FIELDS}
         return {"syntheticOnly":True,"realMoney":False,"releaseAllowed":False,
                 "retentionAvailable":False,"actualVisitsAvailable":False,
                 "basis":"RECONCILED_CLOSED_ORDER_PERIOD_COMPARISON","currency":"RUB",
-                "timeZone":current["timeZone"],"current":now,"previous":before,"delta":delta}
+                "timeZone":current["timeZone"],"current":now,"previous":before,"delta":delta,
+                "customerOverlap":overlap}
 
 
 def _comparison_csv(result):
     out=StringIO(newline="")
     writer=csv.writer(out,delimiter=";",lineterminator="\r\n")
-    writer.writerow(("Тип","Начало","Конец","День",*COMPARE_FIELDS,"multipleOrderBasisPoints"))
+    writer.writerow(("Тип","Начало","Конец","День",*COMPARE_FIELDS,"multipleOrderBasisPoints",*OVERLAP_FIELDS))
     for key,label in (("current","CURRENT"),("previous","PREVIOUS")):
         row=result[key]
         writer.writerow((label,row["fromDay"],row["toDay"],"",
-                         *(row[k] for k in COMPARE_FIELDS),row["multipleOrderBasisPoints"]))
+                         *(row[k] for k in COMPARE_FIELDS),row["multipleOrderBasisPoints"],*("" for _ in OVERLAP_FIELDS)))
         for day in row["days"]:
             writer.writerow((label+"_DAY","","",day["day"],day["closedOrders"],
-                             *("" for _ in COMPARE_FIELDS[1:]),""))
-    writer.writerow(("DELTA","","","",*(result["delta"][k] for k in COMPARE_FIELDS),""))
+                             *("" for _ in COMPARE_FIELDS[1:]),"",*("" for _ in OVERLAP_FIELDS)))
+    writer.writerow(("DELTA","","","",*(result["delta"][k] for k in COMPARE_FIELDS),"",*("" for _ in OVERLAP_FIELDS)))
+    writer.writerow(("CUSTOMER_OVERLAP","","","",*("" for _ in COMPARE_FIELDS),"",
+                     *(result["customerOverlap"][k] for k in OVERLAP_FIELDS)))
     return "\ufeff"+out.getvalue()
 
 

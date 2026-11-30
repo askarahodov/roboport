@@ -247,6 +247,8 @@ def test_closed_order_period_comparison_and_reauthorized_export(monkeypatch):
     assert value["previous"]["orderCount"]==0 and value["previous"]["multipleOrderBasisPoints"] is None
     assert value["current"]["days"]==[{"day":day.isoformat(),"closedOrders":1}]
     assert value["delta"]["approvedTotalMinor"]==2500
+    assert value["customerOverlap"]=={"bothPeriods":0,"currentOnly":1,
+        "previousOnly":0,"distinctTotal":1,"previousShareBasisPoints":None}
     assert all(str(d[k]) not in result.text for k in ("ca","client_a","vehicle"))
     assert str(order) not in result.text
     report=http.get(path+"/export",params=query)
@@ -254,9 +256,11 @@ def test_closed_order_period_comparison_and_reauthorized_export(monkeypatch):
     from hashlib import sha256
     assert report.headers["x-report-sha256"]==sha256(report.content).hexdigest()
     rows=list(csv.reader(StringIO(report.text.lstrip("\ufeff")),delimiter=";"))
-    assert [row[0] for row in rows[1:]]==["CURRENT","CURRENT_DAY","PREVIOUS","PREVIOUS_DAY","DELTA"]
+    assert [row[0] for row in rows[1:]]==["CURRENT","CURRENT_DAY","PREVIOUS","PREVIOUS_DAY","DELTA","CUSTOMER_OVERLAP"]
     assert all(len(row)==len(rows[0]) for row in rows)
-    assert rows[1][4]=="1" and rows[-1][4]=="1"
+    assert rows[1][4]=="1" and rows[-2][4]=="1"
+    assert rows[-1][-5:]==["0","1","0","1",""]
+    assert all(not any(row[-5:]) for row in rows[1:-1])
     assert http.get(path,params={"fromDay":day.isoformat(),"toDay":(day+timedelta(days=31)).isoformat()}).status_code==422
     assert http.get(path.replace(str(loc),str(uuid4())),params=query).status_code==403
     monkeypatch.setattr(module,"MAX_ORDERS",0)
@@ -268,6 +272,8 @@ def test_closed_order_period_comparison_and_reauthorized_export(monkeypatch):
     empty=http.get(path,params=query).json()
     assert empty["current"]["orderCount"]==empty["current"]["uniqueCustomers"]==0
     assert empty["current"]["multipleOrderBasisPoints"] is None
+    assert empty["customerOverlap"]=={"bothPeriods":0,"currentOnly":0,
+        "previousOnly":0,"distinctTotal":0,"previousShareBasisPoints":None}
     with psycopg.connect(DSN) as db:
         db.execute("""UPDATE auto_organization_role_grant SET revoked_at=now()
           WHERE organization_id=%s AND user_id=%s AND role_code='MANAGER'
@@ -282,3 +288,72 @@ def test_comparison_cohort_deduplicates_without_disclosing_keys():
         "uniqueCustomers":3,"singleOrderCustomers":1,"multipleOrderCustomers":2,
         "additionalClosedOrders":3,"multipleOrderBasisPoints":6666}
     assert module._cohort(Counter())["multipleOrderBasisPoints"] is None
+
+
+def test_period_overlap_two_reconciled_orders_same_customer(monkeypatch):
+    """Две даты закрытия в synthetic fixture, без изменения истории и SQL guards."""
+    from datetime import timedelta, time
+    from roboport_api.auto_appointment_service import create_appointment
+    from roboport_api.auto_order_service_link import add_synthetic_order_service
+
+    d,org,loc,first,act,preview=ready(monkeypatch)
+    with psycopg.connect(DSN) as db:
+        bay,starts,service,zone=db.execute("""
+          SELECT b.bay_id,b.starts_at,s.service_id,l.timezone_name
+          FROM auto_work_order w JOIN auto_appointment a ON a.id=w.appointment_id
+          JOIN auto_bay_booking b ON b.id=a.booking_id
+          JOIN auto_work_order_service s ON s.work_order_id=w.id
+          JOIN auto_service_location l ON l.id=w.location_id
+          WHERE w.id=%s
+        """,(first,)).fetchone()
+    zone=ZoneInfo(zone)
+    prior_day=datetime.now(zone).date()+timedelta(days=2)
+    current_day=prior_day+timedelta(days=1)
+
+    def close_on(order,act,preview,day):
+        with psycopg.connect(DSN) as db:
+            for action,actor in (("POSTED",d["intake"]),("CLIENT_ACK",d["client_a"])):
+                record_document_event(db,d["tokens"][actor],org,loc,order,
+                    request_key=uuid4(),action=action,preview_id=UUID(preview["id"]),
+                    preview_digest=preview["digest"],intake_act_id=UUID(act["id"]),
+                    intake_digest=act["sha256"])
+            # Указываем дату только при INSERT нового синтетического события.
+            # Обычные FK, document lifecycle и ACL SQL guards остаются включены.
+            db.execute("""INSERT INTO auto_order_demo_document_event
+                (id,work_order_id,preview_id,preview_digest,intake_act_id,intake_digest,
+                 actor_id,request_key,action,created_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'CLOSED_TECHNICAL',%s)""",
+                (uuid4(),order,UUID(preview["id"]),preview["digest"],UUID(act["id"]),
+                 act["sha256"],d["intake"],uuid4(),datetime.combine(day,time(12),zone)))
+
+    close_on(first,act,preview,prior_day)
+    with psycopg.connect(DSN) as db:
+        start=starts+timedelta(days=2)
+        _,_,second=create_appointment(db,d["tokens"][d["intake"]],org,loc,bay,
+                                      d["link"],start,start+timedelta(hours=1))
+        add_synthetic_order_service(db,d["tokens"][d["intake"]],organization_id=org,
+            location_id=loc,work_order_id=second,service_id=service,synthetic_only=True)
+    _,_,_,_,act2,preview2=ready(monkeypatch,prepared=(d,org,loc,second,service,None,None))
+    close_on(second,act2,preview2,current_day)
+
+    http=TestClient(app,base_url="https://127.0.0.1")
+    token(http,d,d["intake"])
+    path=f"/api/v1/dev/auto/organizations/{org}/locations/{loc}/reports/closed-orders/comparison"
+    query={"fromDay":current_day.isoformat(),"toDay":current_day.isoformat()}
+    result=http.get(path,params=query)
+    assert result.status_code==200,result.text
+    data=result.json()
+    assert data["current"]["orderCount"]==data["previous"]["orderCount"]==1
+    assert data["customerOverlap"]=={"bothPeriods":1,"currentOnly":0,
+        "previousOnly":0,"distinctTotal":1,"previousShareBasisPoints":10000}
+    assert all(str(value) not in result.text for value in (first,second,d["ca"],d["vehicle"]))
+    download=http.get(path+"/export",params=query)
+    assert download.status_code==200
+    rows=list(csv.reader(StringIO(download.text.lstrip("\ufeff")),delimiter=";"))
+    assert rows[-1][-5:]==["1","0","0","1","10000"]
+    assert all(str(value) not in download.text for value in (first,second,d["ca"],d["vehicle"]))
+    with psycopg.connect(DSN) as db:
+        db.execute("UPDATE auto_vehicle_customer_link SET revoked_at=now() WHERE id=%s",(d["link"],))
+    assert http.get(path,params=query).json()["customerOverlap"]=={
+        "bothPeriods":0,"currentOnly":0,"previousOnly":0,"distinctTotal":0,
+        "previousShareBasisPoints":None}

@@ -25,8 +25,12 @@ def test_comparison_private_contract():
     value={"syntheticOnly":True,"realMoney":False,"releaseAllowed":False,
            "retentionAvailable":False,"actualVisitsAvailable":False,"currency":"RUB",
            "basis":"RECONCILED_CLOSED_ORDER_PERIOD_COMPARISON","timeZone":"Europe/Berlin",
-           "current":empty("2030-10-27"),"previous":empty("2030-10-26"),"delta":delta}
+           "current":empty("2030-10-27"),"previous":empty("2030-10-26"),"delta":delta,
+           "customerOverlap":{"bothPeriods":0,"currentOnly":0,"previousOnly":0,
+               "distinctTotal":0,"previousShareBasisPoints":None}}
     assert check.is_valid(value)
+    assert not check.is_valid({**value,"customerOverlap":{**value["customerOverlap"],"unexpected":"private"}})
+    assert not check.is_valid({**value,"customerOverlap":{**value["customerOverlap"],"bothPeriods":201}})
     assert not check.is_valid({**value,"realMoney":True})
     assert not check.is_valid({**value,"current":{**value["current"],"customerId":"private"}})
     assert not check.is_valid({**value,"current":{**value["current"],"days":[]}})
