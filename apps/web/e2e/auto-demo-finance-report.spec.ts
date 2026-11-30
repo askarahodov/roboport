@@ -521,12 +521,12 @@ test('closed-order comparison reconciles both periods and clears on malformed da
     actualVisitsAvailable:false,basis:'RECONCILED_CLOSED_ORDER_PERIOD_COMPARISON',currency:'RUB',
     timeZone:'Europe/Berlin',current,previous,delta,
     customerOverlap:{bothPeriods:1,currentOnly:1,previousOnly:1,distinctTotal:3,previousShareBasisPoints:5000}};
-  let denied=false,malformed=false,badDigest=false;
+  let denied=false,malformed=false,badDigest=false,badDelta=false;
   await page.route(/\/reports\/closed-orders\/comparison(?:\/export)?\?/,route=>{
     if(new URL(route.request().url()).pathname.endsWith('/export'))
       return route.fulfill({status:denied?403:200,contentType:'text/csv',body:csv,
         headers:{'X-Report-SHA256':badDigest?'0'.repeat(64):createHash('sha256').update(csv).digest('hex')}});
-    return route.fulfill({status:denied?403:200,json:malformed?{...value,customerOverlap:{...value.customerOverlap,bothPeriods:2}}:value});
+    return route.fulfill({status:denied?403:200,json:malformed?{...value,customerOverlap:{...value.customerOverlap,bothPeriods:2}}:badDelta?{...value,delta:{...delta,orderCount:4}}:value});
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto('/staff/auto-demo-finance-report');await fill(page);
@@ -553,7 +553,9 @@ test('closed-order comparison reconciles both periods and clears on malformed da
   badDigest=false;
   malformed=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Не удалось');
   await expect(panel.getByRole('table')).toHaveCount(0);
-  malformed=false;await build.click();await expect(panel.getByRole('table')).toHaveCount(3);
+  malformed=false;badDelta=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Не удалось');
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  badDelta=false;await build.click();await expect(panel.getByRole('table')).toHaveCount(3);
   denied=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Доступ');
   await expect(panel.getByRole('table')).toHaveCount(0);
 });

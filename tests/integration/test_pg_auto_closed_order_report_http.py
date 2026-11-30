@@ -352,6 +352,11 @@ def test_period_overlap_two_reconciled_orders_same_customer(monkeypatch):
     rows=list(csv.reader(StringIO(download.text.lstrip("\ufeff")),delimiter=";"))
     assert rows[-1][-5:]==["1","0","0","1","10000"]
     assert all(str(value) not in download.text for value in (first,second,d["ca"],d["vehicle"]))
+    following=(current_day+timedelta(days=1)).isoformat()
+    next_period=http.get(path,params={"fromDay":following,"toDay":following})
+    assert next_period.status_code==200,next_period.text
+    assert next_period.json()["customerOverlap"]=={"bothPeriods":0,"currentOnly":0,
+        "previousOnly":1,"distinctTotal":1,"previousShareBasisPoints":0}
     with psycopg.connect(DSN) as db:
         db.execute("UPDATE auto_vehicle_customer_link SET revoked_at=now() WHERE id=%s",(d["link"],))
     assert http.get(path,params=query).json()["customerOverlap"]=={
