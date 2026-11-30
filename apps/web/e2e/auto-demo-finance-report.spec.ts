@@ -509,23 +509,38 @@ test('closed-order comparison reconciles both periods and clears on malformed da
   const {createHash}=await import('node:crypto');
   const csv='\ufeffCURRENT;3\r\n';
   const day='2030-10-27',prior='2030-10-26';
-  const previous={fromDay:prior,toDay:prior,orderCount:0,uniqueCustomers:0,singleOrderCustomers:0,
-    multipleOrderCustomers:0,additionalClosedOrders:0,approvedTotalMinor:0,simulatedPaidMinor:0,
-    simulatedRefundedMinor:0,multipleOrderBasisPoints:null,days:[{day:prior,closedOrders:0}]};
+  const previous={fromDay:prior,toDay:prior,orderCount:2,uniqueCustomers:2,singleOrderCustomers:2,
+    multipleOrderCustomers:0,additionalClosedOrders:0,approvedTotalMinor:1000,simulatedPaidMinor:1000,
+    simulatedRefundedMinor:0,multipleOrderBasisPoints:0,days:[{day:prior,closedOrders:2}]};
   const current={...previous,fromDay:day,toDay:day,orderCount:3,uniqueCustomers:2,singleOrderCustomers:1,
     multipleOrderCustomers:1,additionalClosedOrders:1,approvedTotalMinor:2500,simulatedPaidMinor:3000,
     simulatedRefundedMinor:500,multipleOrderBasisPoints:5000,days:[{day,closedOrders:3}]};
-  const delta={orderCount:3,uniqueCustomers:2,singleOrderCustomers:1,multipleOrderCustomers:1,
-    additionalClosedOrders:1,approvedTotalMinor:2500,simulatedPaidMinor:3000,simulatedRefundedMinor:500};
+  const delta={orderCount:1,uniqueCustomers:0,singleOrderCustomers:-1,multipleOrderCustomers:1,
+    additionalClosedOrders:1,approvedTotalMinor:1500,simulatedPaidMinor:2000,simulatedRefundedMinor:500};
   const value={syntheticOnly:true,realMoney:false,releaseAllowed:false,retentionAvailable:false,
     actualVisitsAvailable:false,basis:'RECONCILED_CLOSED_ORDER_PERIOD_COMPARISON',currency:'RUB',
-    timeZone:'Europe/Berlin',current,previous,delta};
-  let denied=false,malformed=false,badDigest=false;
+    timeZone:'Europe/Berlin',current,previous,delta,
+    customerOverlap:{bothPeriods:1,currentOnly:1,previousOnly:1,distinctTotal:3,previousShareBasisPoints:5000}};
+  const {customerOverlap:overlap,...legacy}=value;
+  let denied=false,malformed=false,badDigest=false,badDelta=false,oldVersion=false,nullOverlap=false;
+  let oldServer=false,invalidDates=false,conflict=false,legacyDenied=false;
+  const requests:{exportFile:boolean;optIn:string|null}[]=[];
   await page.route(/\/reports\/closed-orders\/comparison(?:\/export)?\?/,route=>{
-    if(new URL(route.request().url()).pathname.endsWith('/export'))
-      return route.fulfill({status:denied?403:200,contentType:'text/csv',body:csv,
+    const url=new URL(route.request().url());
+    const exportFile=url.pathname.endsWith('/export'),optIn=url.searchParams.get('includeCustomerOverlap');
+    requests.push({exportFile,optIn});
+    expect(url.searchParams.get('fromDay')).toBe(day);
+    expect(url.searchParams.get('toDay')).toBe(day);
+    if(denied||(!optIn&&legacyDenied))return route.fulfill({status:403,json:{}});
+    if(conflict)return route.fulfill({status:409,json:{}});
+    if(invalidDates||(oldServer&&optIn!==null))return route.fulfill({status:422,json:{}});
+    if(exportFile){
+      expect(optIn).toBe(oldVersion||oldServer?null:'true');
+      return route.fulfill({status:200,contentType:'text/csv',body:csv,
         headers:{'X-Report-SHA256':badDigest?'0'.repeat(64):createHash('sha256').update(csv).digest('hex')}});
-    return route.fulfill({status:denied?403:200,json:malformed?{...value,delta:{...delta,orderCount:4}}:value});
+    }
+    expect(optIn).toBe(oldServer?null:'true');
+    return route.fulfill({status:200,json:malformed?{...value,customerOverlap:{...overlap,bothPeriods:2}}:badDelta?{...value,delta:{...delta,orderCount:4}}:nullOverlap?{...value,customerOverlap:null}:oldVersion||oldServer?legacy:value});
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto('/staff/auto-demo-finance-report');await fill(page);
@@ -533,6 +548,17 @@ test('closed-order comparison reconciles both periods and clears on malformed da
   const build=panel.getByRole('button',{name:'Сравнить периоды'});
   await build.click();await expect(panel.getByRole('table',{name:'Сравнение показателей'})).toBeVisible();
   await expect(panel).toContainText('50%');
+  await expect(panel.getByRole('table',{name:'Пересечение клиентских групп'})).toBeVisible();
+  await expect(panel.getByRole('row',{name:'В обоих периодах 1'})).toBeVisible();
+  await expect(panel.getByRole('row',{name:'Всего уникальных за два периода 3'})).toBeVisible();
+  const scroll=panel.getByRole('region',{name:'Прокрутка сравнения показателей'});
+  expect(await scroll.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await scroll.focus();await expect(scroll).toBeFocused();
+  await scroll.press('ArrowRight');
+  await expect.poll(()=>scroll.evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
+  await scroll.evaluate(el=>{el.scrollLeft=0;});
+  await build.focus();
   await page.screenshot({path:testInfo.outputPath('comparison-mobile-light.png'),fullPage:true,animations:'disabled'});
   await page.setViewportSize({width:1280,height:800});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
@@ -549,7 +575,34 @@ test('closed-order comparison reconciles both periods and clears on malformed da
   badDigest=false;
   malformed=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Не удалось');
   await expect(panel.getByRole('table')).toHaveCount(0);
-  malformed=false;await build.click();await expect(panel.getByRole('table')).toHaveCount(2);
-  denied=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Доступ');
+  malformed=false;badDelta=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Не удалось');
   await expect(panel.getByRole('table')).toHaveCount(0);
+  badDelta=false;nullOverlap=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Не удалось');
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  nullOverlap=false;oldVersion=true;await build.click();await expect(panel.getByRole('table')).toHaveCount(2);
+  await expect(panel).toContainText('Пересечение клиентских групп недоступно в ответе этой версии сервера.');
+  await expect(panel.getByRole('table',{name:'Пересечение клиентских групп'})).toHaveCount(0);
+  oldVersion=false;oldServer=true;requests.length=0;
+  await build.click();await expect(panel.getByRole('table')).toHaveCount(2);
+  await expect(panel).toContainText('Пересечение клиентских групп недоступно в ответе этой версии сервера.');
+  expect(requests).toEqual([{exportFile:false,optIn:'true'},{exportFile:false,optIn:null}]);
+  const legacyDownload=page.waitForEvent('download');
+  await panel.getByRole('button',{name:'Скачать сравнение CSV'}).click();
+  expect((await legacyDownload).suggestedFilename()).toBe('auto-closed-order-comparison.csv');
+  await expect(panel.getByRole('table')).toHaveCount(2);
+  expect(requests.at(-1)).toEqual({exportFile:true,optIn:null});
+  requests.length=0;legacyDenied=true;
+  await build.click();await expect(panel.getByRole('alert')).toContainText('Доступ');
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  expect(requests).toEqual([{exportFile:false,optIn:'true'},{exportFile:false,optIn:null}]);
+  oldServer=false;legacyDenied=false;invalidDates=true;requests.length=0;
+  await build.click();await expect(panel.getByRole('alert')).toContainText('Не удалось');
+  expect(requests).toEqual([{exportFile:false,optIn:'true'},{exportFile:false,optIn:null}]);
+  invalidDates=false;await build.click();await expect(panel.getByRole('table')).toHaveCount(3);
+  requests.length=0;conflict=true;await build.click();
+  await expect(panel.getByRole('alert')).toContainText('Сравнение не подтверждено');
+  expect(requests).toEqual([{exportFile:false,optIn:'true'}]);
+  conflict=false;requests.length=0;denied=true;await build.click();await expect(panel.getByRole('alert')).toContainText('Доступ');
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  expect(requests).toEqual([{exportFile:false,optIn:'true'}]);
 });

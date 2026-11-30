@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Закрытый отчёт сравнения периодов",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "paths": {
     "/api/v1/dev/auto/organizations/{org_id}/locations/{loc_id}/reports/closed-orders/comparison": {
@@ -43,6 +43,18 @@
             "schema": {
               "type": "string",
               "format": "date"
+            }
+          },
+          {
+            "name": "includeCustomerOverlap",
+            "in": "query",
+            "required": false,
+            "description": "Явно запросить расширение 1.1. Без параметра сохраняются прежний JSON и CSV 1.0.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
             }
           }
         ],
@@ -119,6 +131,18 @@
             "schema": {
               "type": "string",
               "format": "date"
+            }
+          },
+          {
+            "name": "includeCustomerOverlap",
+            "in": "query",
+            "required": false,
+            "description": "Явно запросить расширение 1.1. Без параметра сохраняются прежний JSON и CSV 1.0.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
             }
           }
         ],
@@ -369,6 +393,48 @@
                 "maximum": 9007199254740991
               }
             }
+          },
+          "customerOverlap": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "bothPeriods",
+              "currentOnly",
+              "previousOnly",
+              "distinctTotal",
+              "previousShareBasisPoints"
+            ],
+            "properties": {
+              "bothPeriods": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "currentOnly": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "previousOnly": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "distinctTotal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 400
+              },
+              "previousShareBasisPoints": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 10000
+              }
+            },
+            "description": "Расширение 1.1, только при includeCustomerOverlap=true. Без параметра ответ 1.0 без поля; отсутствие не означает нулевое пересечение."
           }
         }
       }
