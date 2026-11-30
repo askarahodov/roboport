@@ -551,6 +551,14 @@ test('closed-order comparison reconciles both periods and clears on malformed da
   await expect(panel.getByRole('table',{name:'Пересечение клиентских групп'})).toBeVisible();
   await expect(panel.getByRole('row',{name:'В обоих периодах 1'})).toBeVisible();
   await expect(panel.getByRole('row',{name:'Всего уникальных за два периода 3'})).toBeVisible();
+  const scroll=panel.getByRole('region',{name:'Прокрутка сравнения показателей'});
+  expect(await scroll.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await scroll.focus();await expect(scroll).toBeFocused();
+  await scroll.press('ArrowRight');
+  await expect.poll(()=>scroll.evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
+  await scroll.evaluate(el=>{el.scrollLeft=0;});
+  await build.focus();
   await page.screenshot({path:testInfo.outputPath('comparison-mobile-light.png'),fullPage:true,animations:'disabled'});
   await page.setViewportSize({width:1280,height:800});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
