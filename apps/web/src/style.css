@@ -128,7 +128,7 @@ body{font-family:Manrope,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFon
 
 /* Auto Digital: focus and disabled states never rely solely on color. */
 .app :is(button,a,input,select,textarea):focus-visible{outline:3px solid var(--rp-focus);outline-offset:3px}
-.app :is(input,select,textarea){border-color:var(--rp-border)}
+.app :is(input,select,textarea){border-color:var(--rp-control-border)}
 .app button:disabled{color:var(--rp-disabled-text);background:var(--rp-disabled-surface);opacity:1}
 .app .hero h1 span{color:var(--rp-accent)}
 .app .hero-mark{letter-spacing:-.09em;transform:none;font-size:clamp(10rem,18vw,18rem)}

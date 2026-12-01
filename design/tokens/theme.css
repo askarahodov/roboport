@@ -13,6 +13,7 @@
   --rp-focus:#0054D9;
   --rp-muted:#4C576A;
   --rp-border:#A6B4C9;
+  --rp-control-border:#4C576A;
   --rp-success-text:#13683C;
   --rp-success-surface:#EAF7F0;
   --rp-disabled-text:#525D6F;
@@ -32,6 +33,7 @@
   --rp-focus:#8EC5FF;
   --rp-muted:#C2CAD9;
   --rp-border:#536278;
+  --rp-control-border:#C2CAD9;
   --rp-success-text:#BBF3D4;
   --rp-success-surface:#163629;
   --rp-disabled-text:#B6C1D1;

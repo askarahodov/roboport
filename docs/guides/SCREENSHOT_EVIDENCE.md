@@ -386,3 +386,7 @@ npx playwright test e2e/visual-audit.spec.ts --grep "accessibility evidence reje
 ```
 
 Это техническая регрессия имён, не полный WCAG AA audit, не утверждение golden PNG и не независимый design sign-off #92/#76. Откат — revert теста и документации, runtime и авторизация не изменяются.
+
+### Контраст общих контролов (#92)
+
+В `apps/web/e2e/visual-audit.spec.ts` сценарии `rendered shared control contrast` используют реальные computed RGB в synthetic UI gallery (не только theme.json). В артефакте приложения искать `control-contrast.json` и `contrast-mobile.png`, `contrast-tablet.png`, `contrast-desktop.png` внутри четырёх тестов Light/Dark/Auto (светлая/тёмная системная схема). Проверяются текст, граница с обеих сторон и outline фокуса вторичной кнопки, поля и select. Пороги 4,5:1 / 3:1, 36 записей на четыре теста; отрицательный контроль с совпадающими цветами. Отдельные экранные переопределения, прозрачные/градиентные поверхности и утверждённые эталоны не покрыты. PNG не является независимым QA/owner approval. Сопоставлять с точным CI SHA.
